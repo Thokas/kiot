@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.31)
 project(CustomSensor VERSION 0.0.1 DESCRIPTION "Allows you to create custom sensors with custom commands" HOMEPAGE_URL "https://github.com/davidedmundson/kiot" LANGUAGES CXX )
 
 set(CMAKE_AUTOMOC ON)
-set(QT_MIN_VERSION "6.6.0")
+set(QT_MIN_VERSION "6.8.0")
 set(KF6_MIN_VERSION "6.15")
 set(KDE_COMPILERSETTINGS_LEVEL "5.82")
 
