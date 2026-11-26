@@ -11,6 +11,8 @@ add_library(${PROJECT_NAME} MODULE
     notificationplugin.cpp
     notificationplugin.h
     notificationurl.h
+    taggednotifications.cpp
+    taggednotifications.h
 )
 
 target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_SOURCE_DIR})
@@ -22,13 +24,16 @@ find_package(KF6 ${KF6_MIN_VERSION} REQUIRED COMPONENTS
 
 )
 
-find_package(Qt6 REQUIRED COMPONENTS Gui)
+find_package(KF6 ${KF6_MIN_VERSION} REQUIRED COMPONENTS Config)
+find_package(Qt6 REQUIRED COMPONENTS Gui DBus)
 
 target_link_libraries(${PROJECT_NAME} PRIVATE
     KIOTShared
     KF6::Notifications
     KF6::CoreAddons
+    KF6::ConfigCore
     Qt6::Gui
+    Qt6::DBus
 )
 
 # Plasser den ferdige .so-filen direkte i plugins-katalogen der Core forventer å finne den

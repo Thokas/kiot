@@ -5,6 +5,7 @@
 
 #include "notificationplugin.h"
 #include "notificationurl.h"
+#include "taggednotifications.h"
 #include <KNotification>
 #include <QCoreApplication>
 #include <QDesktopServices>
@@ -73,6 +74,10 @@ bool NotificationPlugin::startPlugin()
     m_notify->setId("notifications");
     m_notify->setName("Notifications");
     connect(m_notify, &Notify::notificationReceived, this, &NotificationPlugin::notificationCallback);
+    m_tagged = new TaggedNotifications(QDBusConnection::sessionBus(), QStringLiteral("org.freedesktop.Notifications"), this);
+    connect(m_tagged, &TaggedNotifications::openRequested, this, [](const QUrl &url) {
+        QDesktopServices::openUrl(url);
+    });
     qCInfo(plugin_logger) << name() << " plugin started successfully";
     return true;
 }
@@ -84,6 +89,8 @@ bool NotificationPlugin::stopPlugin()
         m_notify->deleteLater();
         m_notify = nullptr;
     }
+    delete m_tagged;
+    m_tagged = nullptr;
     qCInfo(plugin_logger) << name() << " plugin stopped";
     return true;
 }
@@ -116,6 +123,23 @@ void sendNotification(const QString &title, const QString &body, const QJsonObje
         qCWarning(plugin_logger) << "Not offering to open" << url << "from a notification: only http, https and mailto links are allowed";
     }
 }
+TaggedNotifications::Message taggedMessage(const QString &title, const QString &body, const QJsonObject &options)
+{
+    static const QHash<QString, int> urgencies = {
+        {QStringLiteral("low"), 0},
+        {QStringLiteral("normal"), 1},
+        {QStringLiteral("high"), 1},
+        {QStringLiteral("critical"), 2},
+    };
+    TaggedNotifications::Message message{title, body, urgencies.value(options.value(QStringLiteral("urgency")).toString(), -1), {}};
+    const QUrl url(options.value(QStringLiteral("url")).toString());
+    if (isOpenableNotificationUrl(url)) {
+        message.url = url;
+    } else if (!url.isEmpty()) {
+        qCWarning(plugin_logger) << "Not offering to open" << url << "from a notification: only http, https and mailto links are allowed";
+    }
+    return message;
+}
 } // namespace
 
 void NotificationPlugin::notificationCallback(QByteArray message)
@@ -132,7 +156,14 @@ void NotificationPlugin::notificationCallback(QByteArray message)
             if(obj.contains("title"))
                 title = obj.value("title").toString();
             const QString body = obj.value("message").toString();
-            sendNotification(title, body, obj);
+            const QString tag = obj.value(QStringLiteral("tag")).toString();
+            if (tag.isEmpty()) {
+                sendNotification(title, body, obj);
+            } else if (body == QLatin1String("clear_notification")) {
+                m_tagged->clear(tag);
+            } else {
+                m_tagged->show(tag, taggedMessage(title, body, obj));
+            }
  
         } else {
             // Plain text path, should never happen but better safe than sorry

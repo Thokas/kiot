@@ -6,6 +6,7 @@
 
 #include <QObject>
 #include <KIOTShared/kiotshared.h>
+class TaggedNotifications;
 using KIOTShared::Entities::Notify;
 using KIOTShared::Plugins::KIOTPluginInterface;
 class NotificationPlugin : public QObject, public KIOTShared::Plugins::KIOTPluginInterface {
@@ -30,4 +31,5 @@ private Q_SLOTS:
     
 private:
     Notify *m_notify = nullptr;
+    TaggedNotifications *m_tagged = nullptr;
 };
