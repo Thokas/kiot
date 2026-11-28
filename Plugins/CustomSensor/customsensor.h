@@ -5,20 +5,22 @@
 #include <QObject>
 #include <QString>
 #include <KProcess>
-#include <QTimer>
+#include <QChronoTimer>
+#include <chrono>
+#include <optional>
 
 #include <KIOTShared/kiotshared.h>
 using KIOTShared::Entities::Sensor;
 
 
 // Helper function to parse time intervals
-qint64 parseTimeSpanToMs(const QString &text);
+std::optional<std::chrono::nanoseconds> parseTimeSpan(const QString &text);
 
 class CustomSensor : public QObject
 {
     Q_OBJECT
 public:
-    CustomSensor(const QString &id, const QString &name, const QString &command, qint64 intervalMs, QObject *parent = nullptr);
+    CustomSensor(const QString &id, const QString &name, const QString &command, std::chrono::nanoseconds interval, QObject *parent = nullptr);
     ~CustomSensor() override = default;
 
     Sensor *sensor() const;
@@ -29,6 +31,6 @@ private Q_SLOTS:
 private:
     Sensor *m_sensor = nullptr;
     QString m_command;
-    QTimer *m_timer = nullptr;
+    QChronoTimer *m_timer = nullptr;
     KProcess *m_process = nullptr;
 };

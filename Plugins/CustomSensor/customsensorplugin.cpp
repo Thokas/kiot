@@ -9,7 +9,9 @@ using KIOTShared::PlatformHelper;
 
 DEFINE_LOGGER(plugin_logger,CustomSensors)
 
-constexpr qint64 DefaultIntervalMs = 10 * 1000;
+using namespace std::chrono_literals;
+
+constexpr auto DefaultInterval = 10s;
 CustomSensorPlugin::CustomSensorPlugin(QObject *parent)
     : QObject(parent)
 {
@@ -81,18 +83,18 @@ bool CustomSensorPlugin::startPlugin()
 
         const QString name = group.readEntry("name", sensorId);
 
-        qint64 intervalMs = DefaultIntervalMs;
+        std::chrono::nanoseconds interval = DefaultInterval;
         const QString intervalStr = group.readEntry("interval");
         if (!intervalStr.isEmpty()) {
-            const qint64 parsedMs = parseTimeSpanToMs(intervalStr);
-            if (parsedMs > 0) {
-                intervalMs = parsedMs;
+            const auto parsed = parseTimeSpan(intervalStr);
+            if (parsed && *parsed > 0ns) {
+                interval = *parsed;
             } else {
                 qCWarning(plugin_logger) << "Failed to parse interval '" << intervalStr << "' for custom sensor '" << sensorId << "'. Using default";
             }
         }
 
-        auto customSensor = new CustomSensor(sensorId, name, command, intervalMs, this);
+        auto customSensor = new CustomSensor(sensorId, name, command, interval, this);
         Sensor *sensor = customSensor->sensor();
 
         const QString deviceClass = group.readEntry("device_class");

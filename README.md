@@ -162,6 +162,7 @@ device_class=power
 # NOTE: Some units are deliberately not supported (microseconds, milliseconds, weeks, months, years).
 # NOTE: Only whitespace-delimited style is supported (e.g. "1m 30s", not "1m30s").
 # Examples: "10s", "1m 30s", "2h". A bare number is in seconds. Defaults is 10s.
+# A command still running after one interval (at least 5 minutes) is stopped.
 interval=10s
 state_class=measurement
 unit_of_measurement=W

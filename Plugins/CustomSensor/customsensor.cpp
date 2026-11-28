@@ -2,87 +2,86 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 #include "customsensor.h"
 
-#include <QTimer>
+#include <QChronoTimer>
 #include <QHash>
 #include <QStringView>
 #include <KProcess>
 #include <KSandbox>
 #include <KIOTShared/kiotshared.h>
 #include <algorithm>
-#include <cmath>
-#include <limits>
 using KIOTShared::PlatformHelper;
+using namespace std::chrono_literals;
 DEFINE_PLUGIN_LOGGER(customSensors,CustomSensors)
 
-constexpr qint64 MinimumIntervalMs = 1000;
-// QTimer takes the interval as an int: about 24.8 days
-constexpr qint64 MaximumIntervalMs = std::numeric_limits<int>::max();
-// A command still running after max(interval, this) is killed
-constexpr int MinimumCommandTimeoutMs = 5 * 60 * 1000;
+constexpr auto MinimumInterval = 1s;
+constexpr auto MaximumInterval = std::chrono::years(100);
+// timeout(1) exits with this when it stopped the command
+constexpr int TimedOutExitCode = 124;
 
-static const QHash<QString, double> unitToMs = {
-    {QStringLiteral("s"), 1000.0},
-    {QStringLiteral("sec"), 1000.0},
-    {QStringLiteral("second"), 1000.0},
-    {QStringLiteral("seconds"), 1000.0},
-    {QStringLiteral("m"), 60000.0},
-    {QStringLiteral("min"), 60000.0},
-    {QStringLiteral("minute"), 60000.0},
-    {QStringLiteral("minutes"), 60000.0},
-    {QStringLiteral("h"), 3600000.0},
-    {QStringLiteral("hr"), 3600000.0},
-    {QStringLiteral("hour"), 3600000.0},
-    {QStringLiteral("hours"), 3600000.0},
-    {QStringLiteral("d"), 86400000.0},
-    {QStringLiteral("day"), 86400000.0},
-    {QStringLiteral("days"), 86400000.0},
+static const QHash<QString, std::chrono::seconds> units = {
+    {QStringLiteral("s"), 1s},
+    {QStringLiteral("sec"), 1s},
+    {QStringLiteral("second"), 1s},
+    {QStringLiteral("seconds"), 1s},
+    {QStringLiteral("m"), 1min},
+    {QStringLiteral("min"), 1min},
+    {QStringLiteral("minute"), 1min},
+    {QStringLiteral("minutes"), 1min},
+    {QStringLiteral("h"), 1h},
+    {QStringLiteral("hr"), 1h},
+    {QStringLiteral("hour"), 1h},
+    {QStringLiteral("hours"), 1h},
+    {QStringLiteral("d"), std::chrono::days(1)},
+    {QStringLiteral("day"), std::chrono::days(1)},
+    {QStringLiteral("days"), std::chrono::days(1)},
 };
 
-// A span qint64 can't hold (or inf/nan) counts as unparsable; casting it would be undefined
-static qint64 toMs(double ms)
+// Qt's timers add the interval to the current time in nanoseconds, so a span close to what
+// nanoseconds hold (about 292 years) overflows there; it counts as unparsable, as do inf and nan
+static std::optional<std::chrono::nanoseconds> toNanoseconds(std::chrono::duration<double, std::nano> span)
 {
-    if (!(std::abs(ms) < 9.0e18)) {
-        return -1;
+    if (!(std::chrono::abs(span) <= MaximumInterval)) {
+        return std::nullopt;
     }
-    return (qint64)ms;
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(span);
 }
 
-qint64 parseTimeSpanToMs(const QString &text)
+std::optional<std::chrono::nanoseconds> parseTimeSpan(const QString &text)
 {
     const QString trimmed = text.trimmed();
     if (trimmed.isEmpty()) {
-        return -1;
+        return std::nullopt;
     }
 
     bool parsedAsBareNumber = false;
     const double bareSeconds = trimmed.toDouble(&parsedAsBareNumber);
     if (parsedAsBareNumber) {
-        return toMs(bareSeconds * 1000.0);
+        return toNanoseconds(std::chrono::duration<double>(bareSeconds));
     }
 
-    double totalMs = 0.0;
+    std::chrono::duration<double, std::nano> total{};
     for (const QString &token : trimmed.simplified().split(u' ', Qt::SkipEmptyParts)) {
         const auto unitStart = std::find_if(token.cbegin(), token.cend(), [](QChar c) {
             return !c.isDigit() && c != u'.';
         });
         const auto splitAt = unitStart - token.cbegin();
         if (splitAt == 0 || splitAt == token.size()) {
-            return -1;
+            return std::nullopt;
         }
 
         bool numberParsedSuccessfully = false;
         const double value = QStringView(token).first(splitAt).toDouble(&numberParsedSuccessfully);
-        const auto unitMsMultiplier = unitToMs.constFind(token.sliced(splitAt));
-        if (!numberParsedSuccessfully || unitMsMultiplier == unitToMs.constEnd()) {
-            return -1;
+        const auto unit = units.constFind(token.sliced(splitAt));
+        if (!numberParsedSuccessfully || unit == units.constEnd()) {
+            return std::nullopt;
         }
-        totalMs += value * unitMsMultiplier.value();
+        total += value * unit.value();
     }
 
-    return toMs(totalMs);
+    return toNanoseconds(total);
 }
 
-CustomSensor::CustomSensor(const QString &id, const QString &name, const QString &command, qint64 intervalMs, QObject *parent)
+CustomSensor::CustomSensor(const QString &id, const QString &name, const QString &command, std::chrono::nanoseconds interval, QObject *parent)
     : QObject(parent)
     , m_command(command)
 {
@@ -90,12 +89,8 @@ CustomSensor::CustomSensor(const QString &id, const QString &name, const QString
     m_sensor->setId(id);
     m_sensor->setName(name);
 
-    m_timer = new QTimer(this);
-    if (intervalMs > MaximumIntervalMs) {
-        qCWarning(customSensors) << "Interval of custom sensor" << id << "is longer than" << MaximumIntervalMs << "ms, using that";
-    }
-    m_timer->setInterval(int(std::clamp(intervalMs, MinimumIntervalMs, MaximumIntervalMs)));
-    connect(m_timer, &QTimer::timeout, this, &CustomSensor::poll);
+    m_timer = new QChronoTimer(std::max<std::chrono::nanoseconds>(interval, MinimumInterval), this);
+    connect(m_timer, &QChronoTimer::timeout, this, &CustomSensor::poll);
     m_timer->start();
 
     poll();
@@ -112,9 +107,16 @@ void CustomSensor::poll()
         return;
     }
 
+    // timeout(1) stops the command's whole process group, also on the host from inside the Flatpak
+    const auto commandTimeout = std::chrono::ceil<std::chrono::seconds>(std::max<std::chrono::nanoseconds>(m_timer->interval(), 5min));
     m_process = new KProcess(this);
     m_process->setOutputChannelMode(KProcess::OnlyStdoutChannel);
-    m_process->setShellCommand(m_command);
+    m_process->setProgram(QStringLiteral("timeout"),
+                          {QStringLiteral("--kill-after=10s"),
+                           QString::number(commandTimeout.count()) + u's',
+                           QStringLiteral("/bin/sh"),
+                           QStringLiteral("-c"),
+                           m_command});
 
     if (KSandbox::isFlatpak()) {
         KSandbox::ProcessContext ctx = KSandbox::makeHostContext(*m_process);
@@ -122,8 +124,10 @@ void CustomSensor::poll()
         m_process->setArguments(ctx.arguments);
     }
 
-    connect(m_process, &QProcess::finished, this, [this](int exitCode, QProcess::ExitStatus exitStatus) {
-        if (exitStatus != QProcess::NormalExit || exitCode != 0) {
+    connect(m_process, &QProcess::finished, this, [this, commandTimeout](int exitCode, QProcess::ExitStatus exitStatus) {
+        if (exitStatus == QProcess::NormalExit && exitCode == TimedOutExitCode) {
+            qCWarning(customSensors) << "Command ran longer than" << commandTimeout << "and was stopped";
+        } else if (exitStatus != QProcess::NormalExit || exitCode != 0) {
             qCWarning(customSensors) << "Command failed with exit code" << exitCode;
         } else {
             const QString output = QString::fromUtf8(m_process->readAllStandardOutput()).trimmed();
@@ -141,9 +145,6 @@ void CustomSensor::poll()
         m_process->deleteLater();
         m_process = nullptr;
     });
-    // A command that hangs is killed, so it can't stop the sensor for good; finished() then
-    // clears m_process and the next poll starts it again
-    QTimer::singleShot(std::max(m_timer->interval(), MinimumCommandTimeoutMs), m_process, &QProcess::kill);
 
     m_process->start();
 }
