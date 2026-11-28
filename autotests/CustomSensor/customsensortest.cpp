@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Thomas Kastenholz
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
-// The interval= entry of a custom sensor ([CustomSensors][<id>] in kiotrc), as parseTimeSpanToMs reads it.
+// The interval= entry of a custom sensor ([CustomSensors][<id>] in kiotrc), as parseTimeSpan reads it.
 
 #include <QTest>
 
@@ -27,9 +27,9 @@ private Q_SLOTS:
         QTest::newRow("unknown unit") << QStringLiteral("5x") << qint64(-1);
         QTest::newRow("unit only") << QStringLiteral("m") << qint64(-1);
         QTest::newRow("number without unit") << QStringLiteral("1 h") << qint64(-1);
-        // beyond qint64: unparsable rather than an undefined cast
+        QTest::newRow("just under 100 years") << QStringLiteral("36524d") << qint64(3155673600000);
+        QTest::newRow("over 100 years") << QStringLiteral("36525d") << qint64(-1);
         QTest::newRow("huge") << QStringLiteral("1e300") << qint64(-1);
-        QTest::newRow("huge with unit") << QStringLiteral("99999999999999999999999d") << qint64(-1);
         QTest::newRow("inf") << QStringLiteral("inf") << qint64(-1);
         QTest::newRow("nan") << QStringLiteral("nan") << qint64(-1);
     }
@@ -38,7 +38,8 @@ private Q_SLOTS:
     {
         QFETCH(QString, text);
         QFETCH(qint64, ms);
-        QCOMPARE(parseTimeSpanToMs(text), ms);
+        const auto span = parseTimeSpan(text);
+        QCOMPARE(span ? qint64(std::chrono::duration_cast<std::chrono::milliseconds>(*span).count()) : qint64(-1), ms);
     }
 };
 
