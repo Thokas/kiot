@@ -15,6 +15,8 @@ DEFINE_PLUGIN_LOGGER(customSensors,CustomSensors)
 
 constexpr auto MinimumInterval = 1s;
 constexpr auto MaximumInterval = std::chrono::years(100);
+// timeout(1) exits with this when it stopped the command
+constexpr int TimedOutExitCode = 124;
 
 static const QHash<QString, std::chrono::seconds> units = {
     {QStringLiteral("s"), 1s},
@@ -105,9 +107,16 @@ void CustomSensor::poll()
         return;
     }
 
+    // timeout(1) stops the command's whole process group, also on the host from inside the Flatpak
+    const auto commandTimeout = std::chrono::ceil<std::chrono::seconds>(std::max<std::chrono::nanoseconds>(m_timer->interval(), 5min));
     m_process = new KProcess(this);
     m_process->setOutputChannelMode(KProcess::OnlyStdoutChannel);
-    m_process->setShellCommand(m_command);
+    m_process->setProgram(QStringLiteral("timeout"),
+                          {QStringLiteral("--kill-after=10s"),
+                           QString::number(commandTimeout.count()) + u's',
+                           QStringLiteral("/bin/sh"),
+                           QStringLiteral("-c"),
+                           m_command});
 
     if (KSandbox::isFlatpak()) {
         KSandbox::ProcessContext ctx = KSandbox::makeHostContext(*m_process);
@@ -115,13 +124,24 @@ void CustomSensor::poll()
         m_process->setArguments(ctx.arguments);
     }
 
-    connect(m_process, &QProcess::finished, this, [this](int exitCode, QProcess::ExitStatus exitStatus) {
-        if (exitStatus != QProcess::NormalExit || exitCode != 0) {
+    connect(m_process, &QProcess::finished, this, [this, commandTimeout](int exitCode, QProcess::ExitStatus exitStatus) {
+        if (exitStatus == QProcess::NormalExit && exitCode == TimedOutExitCode) {
+            qCWarning(customSensors) << "Command ran longer than" << commandTimeout << "and was stopped";
+        } else if (exitStatus != QProcess::NormalExit || exitCode != 0) {
             qCWarning(customSensors) << "Command failed with exit code" << exitCode;
         } else {
             const QString output = QString::fromUtf8(m_process->readAllStandardOutput()).trimmed();
             m_sensor->setState(output);
         }
+        m_process->deleteLater();
+        m_process = nullptr;
+    });
+    // finished() never comes for a command that can't be started
+    connect(m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart) {
+            return;
+        }
+        qCWarning(customSensors) << "Command failed to start:" << m_process->errorString();
         m_process->deleteLater();
         m_process = nullptr;
     });
